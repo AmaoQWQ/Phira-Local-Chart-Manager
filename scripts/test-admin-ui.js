@@ -6,7 +6,8 @@ const path = require('node:path');
 const net = require('node:net');
 const https = require('node:https');
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, randomBytes } = require('node:crypto');
+const { deflateRawSync } = require('node:zlib');
 const { chromium } = require(process.env.ADMIN_UI_PLAYWRIGHT_PATH || 'playwright');
 const { PrivateChartStore } = require('../dist/private-chart');
 
@@ -17,11 +18,11 @@ const token = randomUUID();
 let child, browser;
 const errors = [];
 
-function zip(entries) {
+function zip(entries, deflate = false) {
   const local = [], central = [];
   let offset = 0;
   for (const [filename, content] of Object.entries(entries)) {
-    const name = Buffer.from(filename), data = Buffer.from(content);
+    const name = Buffer.from(filename), data = Buffer.from(content), packed = deflate ? deflateRawSync(data) : data;
     let crc = 0xffffffff;
     for (const byte of data) {
       crc ^= byte;
@@ -30,12 +31,14 @@ function zip(entries) {
     crc = (crc ^ 0xffffffff) >>> 0;
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6);
-    header.writeUInt32LE(crc, 14); header.writeUInt32LE(data.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(name.length, 26);
-    local.push(header, name, data);
+    header.writeUInt16LE(deflate ? 8 : 0, 8);
+    header.writeUInt32LE(crc, 14); header.writeUInt32LE(packed.length, 18); header.writeUInt32LE(data.length, 22); header.writeUInt16LE(name.length, 26);
+    local.push(header, name, packed);
     const directory = Buffer.alloc(46);
     directory.writeUInt32LE(0x02014b50); directory.writeUInt16LE(20, 4); directory.writeUInt16LE(20, 6); directory.writeUInt16LE(0x800, 8);
-    directory.writeUInt32LE(crc, 16); directory.writeUInt32LE(data.length, 20); directory.writeUInt32LE(data.length, 24); directory.writeUInt16LE(name.length, 28); directory.writeUInt32LE(offset, 42);
-    central.push(directory, name); offset += header.length + name.length + data.length;
+    directory.writeUInt16LE(deflate ? 8 : 0, 10);
+    directory.writeUInt32LE(crc, 16); directory.writeUInt32LE(packed.length, 20); directory.writeUInt32LE(data.length, 24); directory.writeUInt16LE(name.length, 28); directory.writeUInt32LE(offset, 42);
+    central.push(directory, name); offset += header.length + name.length + packed.length;
   }
   const directory = Buffer.concat(central), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50); end.writeUInt16LE(Object.keys(entries).length, 8); end.writeUInt16LE(Object.keys(entries).length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
@@ -146,16 +149,39 @@ async function main() {
     assert.deepEqual((await api('/api/admin/instances')).find(i=>i.id==='review').visibility,{mode,userIds:ids});
   }
   await page.locator('[data-view=upload]').click();
-  await page.locator('#packageInput').setInputFiles({ name: 'review.zip', mimeType: 'application/zip', buffer: zip({ 'info.yml': 'name: Nondefault download\nlevel: IN 12\ndifficulty: 12\n', 'marker.txt': 'NONDEFAULT-INSTANCE' }) });
+  const metadataFile = zip({ 'nested/info.yml': 'name: "自动补齐测试"\nlevel: IN 15\ndifficulty: 15.5\ncharter: Test Charter\ncomposer: Test Composer\nillustrator: Test Illustrator\ndescription: Package description\n', 'chart.json': '{}', 'padding.bin': randomBytes(96 * 1024) }, true);
+  await page.locator('#packageInput').setInputFiles({ name: 'metadata.pez', mimeType: 'application/zip', buffer: metadataFile });
+  await page.waitForFunction(() => !document.querySelector('#uploadStatus').textContent.includes('正在读取'));
+  assert.equal(await page.locator('#chartForm [name=name]').inputValue(), '自动补齐测试', await page.locator('#uploadStatus').textContent());
+  for (const [key, value] of Object.entries({ level: 'IN 15', difficulty: '15.5', charter: 'Test Charter', composer: 'Test Composer', illustrator: 'Test Illustrator', description: 'Package description' })) {
+    assert.equal(await page.locator('#chartForm [name='+key+']').inputValue(), value);
+  }
+  assert.equal(await page.locator('#chartForm details').getAttribute('open'), '');
+  assert.equal((await api('/api/admin/charts?instance=review')).length, 0, 'Inspection must not import a chart');
+  await page.locator('#chartForm [name=composer]').fill('Manual composer');
+  await page.locator('#packageInput').setInputFiles({ name: 'next.zip', mimeType: 'application/zip', buffer: zip({ 'info.txt': 'name = Next chart\nlevel = HD 10\n' }) });
+  await page.waitForFunction(() => document.querySelector('#chartForm [name=name]').value === 'Next chart');
+  assert.equal(await page.locator('#chartForm [name=composer]').inputValue(), 'Manual composer', 'Manual edits must survive selecting another package');
+  assert.equal(await page.locator('#chartForm [name=difficulty]').inputValue(), '', 'Old autofill must not leak into a new package');
+  await page.locator('#packageInput').setInputFiles({ name: 'batch.zip', mimeType: 'application/zip', buffer: zip({ '#-301_one.pez': metadataFile }) });
+  await page.waitForFunction(() => document.querySelector('#uploadStatus').textContent.includes('已识别为合集'));
+  assert.equal(await page.locator('#chartForm [name=name]').inputValue(), '');
+  await page.evaluate(() => document.querySelector('#chartForm').reset());
+  const reviewPackage = zip({ 'info.yml': 'name: Nondefault download\nlevel: IN 12\ndifficulty: 12\ndescription: Imported description\n', 'marker.txt': 'NONDEFAULT-INSTANCE' });
+  await page.locator('#packageInput').setInputFiles({ name: 'review.zip', mimeType: 'application/zip', buffer: reviewPackage });
   await page.locator('#chartForm [name=id]').fill('-200');
   await page.locator('#uploadSubmit').click();
   await page.waitForFunction(() => document.querySelector('#statCharts').textContent === '1' && !document.querySelector('#reload').disabled);
   assert.match(await page.locator('#uploadResult').textContent(), /上传成功/);
+  const uploadedChart = (await api('/api/admin/charts?instance=review'))[0];
+  assert.equal(uploadedChart.name, 'Nondefault download');
+  assert.equal(uploadedChart.difficulty, 12);
+  assert.equal(uploadedChart.description, 'Imported description');
   await page.locator('[data-view=charts]').click();
   const downloadPromise = page.waitForEvent('download');
   await page.locator('#charts [data-action=download]').click();
   const download = await downloadPromise;
-  assert.ok(fs.readFileSync(await download.path()).includes(Buffer.from('NONDEFAULT-INSTANCE')), 'Download must read selected instance, with its own resources');
+  assert.deepEqual(fs.readFileSync(await download.path()), reviewPackage, 'Multipart upload must preserve the exact package bytes');
   // Public requests must continue to resolve by Host even when an instance query is supplied.
   const publicResource = await new Promise((resolve, reject) => {
     https.get({ hostname: '127.0.0.1', port: publicPort, path: '/private-charts/-100.pez?instance=review', rejectUnauthorized: false }, r => { const chunks = []; r.on('data', c => chunks.push(c)); r.on('end', () => resolve({ status: r.statusCode, body: Buffer.concat(chunks) })); }).on('error', reject);

@@ -11,6 +11,7 @@ import { loadConfig, type Config } from "./config";
 import { RequestLogger } from "./logger";
 import {
   isPrivateChartId,
+  inspectChartPackage,
   isPrivateResourcePath,
   PrivateChartStore,
   getPrivateChartById,
@@ -158,10 +159,11 @@ function parseMultipart(body: Buffer, contentType: string): Map<string, Multipar
     const filenameMatch = /\bfilename="([^"]*)"/i.exec(headers);
     if (!disposition || !nameMatch) { cursor = body.indexOf(boundary, headerEnd + 4); continue; }
     const dataStart = headerEnd + 4;
-    const nextBoundary = body.indexOf(Buffer.from("\r\n"), dataStart);
-    const boundaryAt = body.indexOf(boundary, nextBoundary >= 0 ? nextBoundary + 2 : dataStart);
-    if (boundaryAt < 0) break;
-    const dataEnd = boundaryAt;
+    // The CRLF before a boundary belongs to the multipart framing, not the file.
+    // Keeping it makes ZIP's end-of-directory check fail and discards package metadata.
+    const dataEnd = body.indexOf(Buffer.concat([Buffer.from("\r\n"), boundary]), dataStart);
+    if (dataEnd < 0) break;
+    const boundaryAt = dataEnd + 2;
     parts.set(nameMatch[1], {
       value: filenameMatch ? body.subarray(dataStart, dataEnd) : body.subarray(dataStart, dataEnd).toString("utf8"),
       ...(filenameMatch ? { filename: filenameMatch[1] } : {}),
@@ -565,7 +567,7 @@ function makeRequestHandler(
         if (authPath && method === "POST" && requestUrl.pathname !== "/api/admin/auth/logout") accounts.rate("auth:" + request.socket.remoteAddress);
       }
       const body = await readBody(request, false, 0, isAdminApi
-        ? requestUrl.pathname === "/api/admin/charts" && method === "POST" ? MAX_ADMIN_BODY_BYTES : 64 * 1024
+        ? ["/api/admin/charts", "/api/admin/charts/inspect"].includes(requestUrl.pathname) && method === "POST" ? MAX_ADMIN_BODY_BYTES : 64 * 1024
         : MAX_PROXY_BODY_BYTES);
       if (authPath) {
         const action = requestUrl.pathname.slice("/api/admin/auth/".length);
@@ -744,6 +746,7 @@ function makeRequestHandler(
         const operations: Permission[] = [];
         if (route.startsWith("/api/admin/download/")) operations.push("chart.download");
         else if (route === "/api/admin/charts") operations.push(write ? "chart.upload" : "chart.read");
+        else if (route === "/api/admin/charts/inspect") operations.push("chart.upload");
         else if (route === "/api/admin/charts/batch-delete") operations.push("chart.purge");
         else if (route === "/api/admin/charts/batch-tags") operations.push("chart.tags");
         else if (/^\/api\/admin\/charts\/-?\d+$/.test(route)) {
@@ -769,6 +772,18 @@ function makeRequestHandler(
           }
         }
         operations.forEach(requirePermission);
+
+        if (route === "/api/admin/charts/inspect" && method === "POST") {
+          const fields = parseMultipart(body.data, String(request.headers["content-type"] || ""));
+          const packageFile = fields.get("package")?.value;
+          if (!Buffer.isBuffer(packageFile) || !packageFile.length) throw new AdminError(422, "请选择谱面包");
+          try { json(response, inspectChartPackage(packageFile)); }
+          catch (error) {
+            if (error instanceof ZipSizeLimitError) throw error;
+            throw new AdminError(422, error instanceof Error ? error.message : "无法读取谱面信息");
+          }
+          return;
+        }
 
         // PMP+ managed-room operations are deliberately proxied by the Gateway. The
         // browser is authenticated with its normal account session and never sees the

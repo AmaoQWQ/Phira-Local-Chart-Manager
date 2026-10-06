@@ -478,6 +478,30 @@ function infoValue(info: string | undefined, key: string): string | undefined {
   return match[1].replace(/^['"]|['"]$/g, "").trim();
 }
 
+function packageMetadata(info: string | undefined): Partial<PrivateChartDefinition> {
+  const metadata: Partial<PrivateChartDefinition> = {};
+  for (const key of ["name", "level", "charter", "composer", "illustrator", "description"] as const) {
+    const value = infoValue(info, key);
+    if (value !== undefined) metadata[key] = value;
+  }
+  const difficulty = infoValue(info, "difficulty");
+  if (difficulty !== undefined && Number.isFinite(Number(difficulty))) metadata.difficulty = Number(difficulty);
+  return metadata;
+}
+
+/** Inspect an upload without creating a chart or allocating an id. */
+export function inspectChartPackage(packageFile: Buffer): { collection: boolean; metadata: Partial<PrivateChartDefinition> } {
+  const directory = zipDirectory(packageFile);
+  if (!directory) throw new Error("无法读取谱面包，请选择有效的 PEZ 或 ZIP 文件");
+  const collection = directory.some(({ name }) => {
+    const normalized = name.replace(/\\/g, "/");
+    return !normalized.includes("/") && /^#-?\d+(?:_|)(.+)\.(pez|zip)$/i.test(normalized);
+  });
+  if (collection) return { collection: true, metadata: {} };
+  const infoEntries = directory.filter(({ name }) => /(?:^|\/)info\.(?:ya?ml|txt)$/i.test(name.replace(/\\/g, "/")));
+  return { collection: false, metadata: packageMetadata(packageAssets(zipEntries(packageFile, { used: 0 }, infoEntries)).info) };
+}
+
 export function isPrivateChartId(id: number): boolean {
   return Number.isSafeInteger(id) && id >= PRIVATE_CHART_MIN_ID && id <= PRIVATE_CHART_MAX_ID && id !== 0;
 }
@@ -734,7 +758,7 @@ export class PrivateChartStore {
       charter: String(input.charter || packageCharter || "").trim(),
       composer: String(input.composer || packageComposer || "").trim(),
       illustrator: String(input.illustrator || packageIllustrator || "").trim(),
-      description: String(input.description || ""),
+      description: String(input.description || infoValue(extracted.info, "description") || ""),
       ranked: Boolean(input.ranked),
       reviewed: Boolean(input.reviewed),
       stable: Boolean(input.stable),

@@ -69,7 +69,7 @@ Content-Type: application/json; charset=utf-8
 - 成功通常返回 `200`；注册、初始化、创建实例、上传谱面/成绩返回 `201`。
 - 没有统一的 `{data: ...}` 包装：列表通常直接返回数组，登录返回 `{user, csrf}`。
 - 管理响应使用 `Cache-Control: no-store`。不要把旧的 `capabilities` 当成永久授权。
-- 常规管理请求体上限 **64 KiB**；`POST /api/admin/charts` 上限 **768 MiB**，包含 multipart 或 JSON 编码后的完整请求体。Base64 通常比原文件增加约三分之一体积。
+- 常规管理请求体上限 **64 KiB**；`POST /api/admin/charts` 和 `POST /api/admin/charts/inspect` 上限 **260 MiB**，包含 multipart 或 JSON 编码后的完整请求体。Base64 通常比原文件增加约三分之一体积。
 - `/api/admin/charts`、`/records`、`/users`、`/instances` 当前没有服务端分页或通用搜索参数；管理面板在浏览器中筛选。成绩接口仅支持其专用 `chart`、`player` 筛选，审计接口支持游标分页。
 - 服务端不会按 `Idempotency-Key` 去重管理写请求。超时后先查询当前状态，不要盲目重复创建、上传或录入成绩。
 
@@ -455,6 +455,8 @@ POST /api/admin/charts?instance=my-server
 | 可选元数据 | `name,level,difficulty,charter,composer,illustrator,description,tags` | 同名字段 |
 
 JSON 的 `tags` 建议使用字符串数组；multipart 的 `tags` 可以是逗号分隔文本或 JSON 数组文本。未填写的可识别元数据从包内 `info.yml/info.yaml/info.txt` 读取。使用 `FormData` 时让客户端自动设置带 boundary 的 Content-Type。
+
+上传前可用 `POST /api/admin/charts/inspect?instance=my-server` 读取包内信息：使用 multipart 的 `package` 文件字段，需要当前实例的 `chart.upload` 权限及会话 CSRF 头。返回 `{collection:false,metadata:{name,level,difficulty,charter,composer,illustrator,description}}`，仅包含实际读取到的字段；合集返回 `{collection:true,metadata:{}}`。此接口不会创建谱面或分配 ID。网页选择或拖入文件后会自动调用，回填空白字段并展开信息区域，保留用户手动修改。
 
 ```javascript
 // session 来自登录响应；file 来自 <input type="file">。
