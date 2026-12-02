@@ -15,7 +15,8 @@ let child, upstream;
 async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
 async function main(){
   const cert = require('selfsigned').generate([{name:'commonName',value:'localhost'}],{keySize:2048,days:1,algorithm:'sha256',extensions:[{name:'basicConstraints',cA:true},{name:'subjectAltName',altNames:[{type:2,value:'localhost'},{type:7,ip:'127.0.0.1'}]}]});
-  const ca = path.join(testRoot,'upstream.crt'); fs.writeFileSync(ca,cert.cert);
+  const ca = path.join(testRoot,'upstream.crt'), key = path.join(testRoot,'upstream.key');
+  fs.writeFileSync(ca,cert.cert); fs.writeFileSync(key,cert.private);
   const calls = [];
   upstream=https.createServer({key:cert.private,cert:cert.cert},(req,res)=>{
     const url=new URL(req.url,'https://localhost');
@@ -37,7 +38,7 @@ async function main(){
   const chartsPath=path.join(testRoot,'charts');
   new PrivateChartStore(chartsPath).create({id:-100,name:'Legacy',listed:true},{packageFile:Buffer.from('legacy-test-package')});
   const publicPort=await port(), adminPort=await port();
-  child=spawn(process.execPath,[path.join(root,'dist','index.js')],{cwd:root,windowsHide:true,stdio:'ignore',env:{...process.env,HOST:'127.0.0.1',PORT:String(publicPort),ADMIN_PORT:String(adminPort),MULTIPLAYER_ENABLED:'false',ADMIN_TOKEN:token,INSTANCE_REGISTRY_PATH:path.join(testRoot,'instances.json'),PRIVATE_CHARTS_PATH:chartsPath,PRIVATE_RECORDS_DB_PATH:path.join(testRoot,'records.sqlite'),PRIVATE_RECORDS_PATH:path.join(testRoot,'records.json'),PRIVATE_TOKEN_CAPTURE_PATH:'',PRIVATE_CHART_LISTING:'true',LOG_TO_FILE:'false',DEBUG_BODY:'false',PUBLIC_BASE_URL:'https://charts.test',UPSTREAM_BASE_URL:'https://127.0.0.1:'+upstream.address().port,NODE_EXTRA_CA_CERTS:ca}});
+  child=spawn(process.execPath,[path.join(root,'dist','index.js')],{cwd:testRoot,windowsHide:true,stdio:'ignore',env:{...process.env,HOST:'127.0.0.1',PORT:String(publicPort),ADMIN_PORT:String(adminPort),MULTIPLAYER_ENABLED:'false',PMP_MONITOR_ENABLED:'false',ADMIN_TOKEN:token,INSTANCE_REGISTRY_PATH:path.join(testRoot,'instances.json'),PRIVATE_CHARTS_PATH:chartsPath,PRIVATE_RECORDS_DB_PATH:path.join(testRoot,'records.sqlite'),PRIVATE_RECORDS_PATH:path.join(testRoot,'records.json'),PRIVATE_TOKEN_CAPTURE_PATH:'',PRIVATE_CHART_LISTING:'true',LOG_TO_FILE:'false',DEBUG_BODY:'false',PUBLIC_BASE_URL:'https://charts.test',UPSTREAM_BASE_URL:'https://127.0.0.1:'+upstream.address().port,TLS_CERT_PATH:ca,TLS_KEY_PATH:key,NODE_EXTRA_CA_CERTS:ca}});
   function request(route,method='GET',body,headers={},admin=false){return new Promise((resolve,reject)=>{
     const data=body===undefined?'':JSON.stringify(body);
     const req=(admin?http:https).request({hostname:'127.0.0.1',port:admin?adminPort:publicPort,path:route,method,rejectUnauthorized:false,headers:{'Content-Type':'application/json','Content-Length':Buffer.byteLength(data),'X-Admin-Reason':'Regression operation','X-Admin-Confirm':route.includes('/instances/')?route.split('/')[4].split('?')[0]:'delete',...(admin?{Authorization:'Bearer '+token}:{}),...headers}},res=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>{const raw=Buffer.concat(chunks);let value;try{value=JSON.parse(raw)}catch{}resolve({status:res.statusCode,data:value,raw,headers:res.headers})})});req.on('error',reject);req.end(data);

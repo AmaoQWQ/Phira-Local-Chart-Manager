@@ -30,7 +30,24 @@ const currentName=()=>state.instances.find(i=>i.id===state.instance)?.name||stat
 const chartName=id=>state.charts.find(c=>c.id===id)?.name||('#'+id);
 function toast(message,error=false){const box=document.createElement('div');box.className='toast'+(error?' error':'');const label=document.createElement('span');label.textContent=message;const close=document.createElement('button');close.textContent='×';close.setAttribute('aria-label','关闭通知');close.onclick=()=>box.remove();box.append(label,close);$('#toasts').append(box);if(!error)setTimeout(()=>box.remove(),6500);while($('#toasts').children.length>4)$('#toasts').firstChild.remove()}
 function closeNavigation(){const shell=$('#workspace');shell.classList.remove('nav-open');$('#sidebarScrim').hidden=true;$('#navToggle').setAttribute('aria-expanded','false')}
-function showView(view){if(!titles[view])view='charts';if(state.user){if(view==='users'&&!canUsers())view='charts';if(view==='rooms'&&!capability('monitor.view'))view='charts';if(view==='upload'&&!capability('chart.upload'))view='charts';if(view==='records'&&!capability('record.read'))view='charts';if(view==='audit'&&!capability('audit.read'))view='charts';if(['charts','upload','records'].includes(view)&&!state.instances.length)view='instances';if(awaitingApproval()&&!['application','settings','docs'].includes(view))view='application'}state.view=view;$$('[data-page]').forEach(el=>el.hidden=el.dataset.page!==view);$$('[data-view]').forEach(el=>{el.classList.toggle('active',el.dataset.view===view);el.dataset.view===view?el.setAttribute('aria-current','page'):el.removeAttribute('aria-current')});$('#crumb').textContent=titles[view];history.replaceState(null,'','#'+view);closeNavigation();if(view==='rooms')renderRooms(false)}
+async function loadClientConnection(){
+  const input=$('#clientApiUrl'),hint=$('#clientApiHint'),button=$('#copyClientApi'),user=state.user;
+  input.value='';button.disabled=true;
+  if(!user||awaitingApproval()){hint.textContent='账号审核通过后可查看接入地址。';return}
+  hint.textContent='正在读取接入地址…';
+  try{
+    const data=await api('/api/admin/client-connection');
+    if(state.user!==user)return;
+    input.value=data.apiUrl;button.disabled=false;
+    hint.textContent=data.localOnly?'此地址仅供服务器本机使用。其他设备需要管理员配置可访问的 HTTPS 地址。':data.requiresDnsOverride?'此入口使用官方域名，仍需 DNS 改写。Phira-Pro 直连应使用管理员提供的自有域名或 IP 地址。':'将此完整地址填入客户端；使用自签名证书时，需按管理员说明启用不安全模式。';
+  }catch(error){hint.textContent='接入地址加载失败：'+error.message}
+}
+$('#copyClientApi').onclick=async()=>{
+  const input=$('#clientApiUrl');if(!input.value)return;
+  try{await navigator.clipboard.writeText(input.value);toast('API 地址已复制')}
+  catch{input.focus();input.select();toast('请复制已选中的 API 地址')}
+};
+function showView(view){if(!titles[view])view='charts';if(state.user){if(view==='users'&&!canUsers())view='charts';if(view==='rooms'&&!capability('monitor.view'))view='charts';if(view==='upload'&&!capability('chart.upload'))view='charts';if(view==='records'&&!capability('record.read'))view='charts';if(view==='audit'&&!capability('audit.read'))view='charts';if(['charts','upload','records'].includes(view)&&!state.instances.length)view='instances';if(awaitingApproval()&&!['application','settings','docs'].includes(view))view='application'}state.view=view;$$('[data-page]').forEach(el=>el.hidden=el.dataset.page!==view);$$('[data-view]').forEach(el=>{el.classList.toggle('active',el.dataset.view===view);el.dataset.view===view?el.setAttribute('aria-current','page'):el.removeAttribute('aria-current')});$('#crumb').textContent=titles[view];history.replaceState(null,'','#'+view);closeNavigation();if(view==='rooms')renderRooms(false);if(view==='settings')loadClientConnection()}
 function setConnected(ready){state.ready=ready;$('#statusDot').classList.toggle('online',ready);$('#connectionState').textContent=ready?'管理连接正常':'尚未连接';$('#connectionButton').textContent=ready?'已连接 · 设置':'连接设置';syncControls()}
 function syncControls(){for(const id of ['instanceSelect','reload','uploadSubmit','createInstance','addRecord','deleteByTag','deleteAll'])$('#'+id).disabled=state.busy||(!state.ready&&!['reload'].includes(id));$('#chartHeaderCheck').disabled=state.busy||!state.ready;$$('[data-close]').forEach(el=>el.disabled=state.busy);$('#instanceSelect').disabled=state.busy||!state.instances.length;const quotaReached=state.user?.role==='user'&&state.instances.filter(i=>i.ownerId===state.user.id).length>=state.user.instanceLimit;$('#createInstance').disabled=state.busy||!state.ready||quotaReached||Boolean(awaitingApproval());$('#createInstance').title=quotaReached?'已达到实例配额，请联系管理员':'';for(const id of ['uploadSubmit','addRecord','deleteByTag','deleteAll'])$('#'+id).disabled=state.busy||!state.ready||!state.instances.length;renderPolicyControls()}
 async function task(button,action){if(state.busy)return;state.busy=true;const label=button?.textContent;if(button){button.disabled=true;button.textContent='处理中…'}syncControls();try{await action()}catch(error){toast(error.message||'操作失败，请重试',true)}finally{state.busy=false;if(button){button.disabled=false;button.textContent=label}syncControls()}}

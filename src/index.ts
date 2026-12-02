@@ -8,6 +8,7 @@ import https from "node:https";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { loadConfig, type Config } from "./config";
+import { clientApiBaseUrl, clientConnection } from "./client-connection";
 import { RequestLogger } from "./logger";
 import {
   isPrivateChartId,
@@ -606,6 +607,10 @@ function makeRequestHandler(
           identity = current;
         }
         if (identity.user.approvalStatus !== "approved") throw new AdminError(403, "注册申请尚未通过审核，请在申请状态页查看进度");
+        if (requestUrl.pathname === "/api/admin/client-connection" && method === "GET") {
+          json(response, clientConnection(config, request.headers.host, publicGateway));
+          return;
+        }
         const docMatch = /^\/api\/admin\/docs\/(user|api|readme)$/.exec(requestUrl.pathname);
         if (docMatch && method === "GET") {
           const documentFile = documentFilePath(config, docMatch[1]);
@@ -1428,7 +1433,7 @@ function makeRequestHandler(
       if (method === "GET" && requestUrl.pathname === `/chart/${privateId}`) {
           const chart = getPrivateChartById(
             privateId,
-            config.publicBaseUrl || `https://${request.headers.host || "phira.5wyxi.com"}`,
+            clientApiBaseUrl(config, request.headers.host, publicGateway),
             privateCharts,
             privateRecords.ratingSummary(privateId),
           );
@@ -1475,7 +1480,7 @@ function makeRequestHandler(
         throw new Error("UPSTREAM_BASE_URL must use https");
       }
       const upstreamUrl = new URL(`${requestUrl.pathname}${requestUrl.search}`, upstreamBase);
-      const listBaseUrl = config.publicBaseUrl || `https://${request.headers.host || "phira.5wyxi.com"}`;
+      const listBaseUrl = clientApiBaseUrl(config, request.headers.host, publicGateway);
       const mergeListing = config.privateChartListing && method === "GET" && isChartListPath(requestUrl.pathname);
       const viewerId = mergeListing && instanceRegistry?.needsViewer() ? await viewerResolver.resolve(request.headers.authorization) : null;
       const listingCharts = mergeListing && instanceRegistry ? { list: () => instanceRegistry.visibleCharts(viewerId, request.headers.host) } : privateCharts;

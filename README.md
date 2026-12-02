@@ -223,9 +223,22 @@ PUBLIC_BASE_URL=https://phira.5wyxi.com
 
 这种接入本质上是在玩家设备上把官方 API 域名导向私人 Gateway。Gateway 会接收 Phira 发出的 API 请求，包括其中可能携带的登录凭据或授权信息，再把非私有请求转发到官方服务。部署者必须保护日志和服务器；玩家也必须确认自己信任部署者。受信任证书只能证明当前连接的域名身份，不能消除私人代理本身的信任边界。
 
-### 场景三：自定义客户端或自有域名
+### 场景三：Phira-Pro 自定义 API 直连
 
-只有当客户端允许修改 API 基础地址时，才可以让它直接访问 `https://charts.example.com`，无需把官方域名做 DNS 改写。此时将 `PUBLIC_BASE_URL` 设为同一个外部地址，并为自有域名配置受信任的 HTTPS 证书。这种方式不适用于 API 地址固定的原版 Phira。
+[Phira-Pro](https://github.com/Phira-Pro/Phira-Pro) 支持在「设置 → 通用 → API 地址」填写自定义 HTTPS 入口，保存并重启后即可直连 PLCM，无需 DNS 改写，也不要求外部端口为 443。
+
+部署者先为玩家准备可访问的 HTTPS 入口，例如 `https://charts.example.com:8443`，并设置：
+
+```env
+UPSTREAM_BASE_URL=https://phira.5wyxi.com
+PUBLIC_BASE_URL=https://charts.example.com:8443
+```
+
+`PUBLIC_BASE_URL` 填写玩家看到的完整入口，不带 `/admin`、`/api`、查询参数或路径前缀；外部为标准 443 时省略端口。留空时，直接通过 HTTPS Gateway 访问的客户端会使用请求的 Host 和端口生成资源链接。经反向代理或供 PMP 回源时应明确配置外部入口。使用自有域名时配置受信任证书；自签名入口需要玩家按管理员说明开启客户端不安全模式。
+
+登录管理面板后，在「连接与设置 → Phira-Pro 接入」复制 API 地址，发给玩家。玩家填写后需彻底重启客户端，再使用 Phira 玩家账号登录；实例可见名单仍填写 Phira UID，面板账号不能替代玩家账号。默认仅本机可达的 `127.0.0.1`、`localhost` 地址不能发给其他设备；如果面板仍显示 `phira.5wyxi.com`，应先将 `PUBLIC_BASE_URL` 改为实际直连地址。
+
+实例仍需启用、谱面需上架、玩家需满足实例可见范围。Web 地址和服务器状态页可保持 Phira-Pro 默认值，PLCM 不提供对应的玩家网页前端。当前 Phira-Pro 的成绩上传固定使用 `api.phira.pro`，不受 API 地址设置影响；私有谱面可正常浏览、下载与本地游玩。原版 Phira 继续使用上面的 DNS 改写方式。
 
 ### 使用反向代理
 

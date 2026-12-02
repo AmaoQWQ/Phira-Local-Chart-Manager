@@ -840,6 +840,23 @@ GET /api/admin/audit?before=420
 
 ## 11. Phira 客户端接口
 
+Phira-Pro 可以把「设置 → 通用 → API 地址」设为 PLCM 的 HTTPS 外部入口（可带非 443 端口），保存后重启，无需 DNS 改写。填写基础地址，不要追加 `/admin`、`/api` 或其他路径。`POST /login`（包含 refreshToken 登录）和其他非私有接口继续代理到 `UPSTREAM_BASE_URL`，保留方法、请求体、认证头和响应状态。
+
+管理面板通过 `GET /api/admin/client-connection` 查询接入地址。该接口要求已通过审核的面板身份，无需拥有 `default` 实例，忽略 `instance` 参数，不返回维护令牌或密钥：
+
+```json
+{
+  "apiUrl": "https://charts.example.com:8443",
+  "source": "configured",
+  "localOnly": false,
+  "requiresDnsOverride": false
+}
+```
+
+`source` 为 `configured`（使用 `PUBLIC_BASE_URL`）或 `request`（根据当前入口生成）。`localOnly` 标识回环地址；`requiresDnsOverride` 标识仍使用官方 API 域名的入口。两者只是接入提示，不证明其他地址一定可达。来自本机 HTTP 管理入口的推导地址使用 HTTPS `PORT`，不会把 `9000` 当作客户端 HTTPS 端口。
+
+当前 Phira-Pro 的成绩上传固定使用 `api.phira.pro/api/v1/scores`，不受 API 地址设置影响；PLCM 不会接收到这部分成绩。本适配不实现 Pro 成绩服务器接口。
+
 以下接口不在 `/api/admin` 下，**不要使用成员 Cookie/CSRF 替代 Phira 登录身份**。实例 query 参数不会给客户端授予权限或切换管理实例。
 
 | 方法与路径 | 用途 |
@@ -862,7 +879,7 @@ GET /api/admin/audit?before=420
 
 资源支持读取及 HEAD，音频支持 Range，具体以返回的资源 URL 为准。明确禁用的实例会阻止对应客户端请求并返回 `503`；仅设置可见范围为 none 不会阻止直接详情和下载。
 
-私有谱面详情和列表中的资源 URL 优先使用 `PUBLIC_BASE_URL`；留空时根据请求的 Host 生成。当 PMP 通过 `http://127.0.0.1:9000` 回源时必须设置该值，否则资源地址会被错误生成为 `https://127.0.0.1:9000/...`。原版 Phira 配合 DNS 改写时应使用 `https://phira.5wyxi.com`；自定义客户端则填写玩家实际访问的 HTTPS 外部地址。
+私有谱面详情和列表中的资源 URL 与接入地址使用相同规则，优先使用 `PUBLIC_BASE_URL`；留空时根据 HTTPS 请求的 Host（含端口）生成。本机 HTTP 管理入口回源时改用配置的 HTTPS `PORT`。PMP 回源或反向代理部署仍应明确设置 `PUBLIC_BASE_URL`，避免把仅本机可达的地址返回给其他设备。原版 Phira 配合 DNS 改写时应使用 `https://phira.5wyxi.com`；Phira-Pro 直连则填写玩家实际访问的 HTTPS 外部地址。
 
 `GET /chart` 的 `search` 搜索名称、等级、谱师、作曲、曲绘作者和标签；`tags` 要求全部匹配。本地谱面加入第一页，后续页不重复加入，count 会按符合条件的本地谱面调整。官方专用筛选条件可能排除本地谱面；不要把管理 API 的未分页列表与此客户端分页接口混用。
 
@@ -951,6 +968,7 @@ GET /api/admin/audit?before=420
 | PATCH | `/users/{id}/permissions` | 等级与细分授权 |
 | POST | `/users/{id}/logout` | 强制用户退出 |
 | GET | `/audit?before=...` | 有权限范围内的操作记录 |
+| GET | `/client-connection` | Phira-Pro 接入地址与回环/DNS 提示 |
 | GET | `/monitor/rooms` | 有权限房间列表与监控状态 |
 | GET | `/monitor/rooms/{roomId}` | 房间详情 |
 

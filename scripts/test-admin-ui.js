@@ -66,7 +66,8 @@ async function main() {
     env: { ...process.env, HOST: '127.0.0.1', PORT: String(publicPort), ADMIN_PORT: String(adminPort), MULTIPLAYER_ENABLED: 'false',
       ADMIN_TOKEN: token, PRIVATE_CHARTS_PATH: chartsPath, INSTANCE_REGISTRY_PATH: path.join(testRoot, 'instances.json'),
       PRIVATE_RECORDS_PATH: path.join(testRoot, 'default', 'records.json'), PRIVATE_RECORDS_DB_PATH: path.join(testRoot, 'default', 'records.sqlite'),
-      PRIVATE_TOKEN_CAPTURE_PATH: '', LOG_TO_FILE: 'false', DEBUG_BODY: 'false', UPSTREAM_BASE_URL: 'https://127.0.0.1:1' },
+      PRIVATE_TOKEN_CAPTURE_PATH: '', LOG_TO_FILE: 'false', DEBUG_BODY: 'false', UPSTREAM_BASE_URL: 'https://127.0.0.1:1',
+      PMP_MONITOR_ENABLED: 'false', PUBLIC_BASE_URL: '' },
   });
   for (let i = 0; i < 60; i++) {
     if (child.exitCode !== null) throw new Error('Isolated Gateway exited during startup');
@@ -98,6 +99,27 @@ async function main() {
   await page.waitForFunction(() => !document.querySelector('#reload').disabled);
   assert.equal(await page.evaluate(() => Boolean(localStorage.getItem('private-gateway-admin-token'))), false);
   assert.equal(await page.locator('#charts tr').count(), 20);
+  await page.locator('[data-view=settings]').click();
+  await page.waitForFunction(() => !document.querySelector('#copyClientApi').disabled);
+  const connection = await api('/api/admin/client-connection');
+  assert.equal(await page.locator('#clientApiUrl').inputValue(), connection.apiUrl);
+  assert.equal(connection.apiUrl, 'https://127.0.0.1:' + publicPort);
+  assert.match(await page.locator('#clientApiHint').textContent(), /仅供服务器本机/);
+  assert.match(await page.locator('[data-page=settings]').textContent(), /api\.phira\.pro/);
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.clientApiCopied = value; } } }));
+  await page.locator('#copyClientApi').click();
+  assert.equal(await page.evaluate(() => window.clientApiCopied), connection.apiUrl);
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }));
+  await page.locator('#copyClientApi').click();
+  assert.equal(await page.locator('#clientApiUrl').evaluate(input => input.selectionEnd - input.selectionStart), connection.apiUrl.length);
+  await page.locator('#toasts').evaluate(el => el.replaceChildren());
+  await page.locator('#clientApiUrl').evaluate(input => input.blur());
+  await page.screenshot({ path: path.join(output, 'client-settings.png'), fullPage: true, animations: 'disabled' });
+  await page.setViewportSize({ width: 360, height: 800 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ path: path.join(output, 'client-settings-mobile.png'), fullPage: true, animations: 'disabled' });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.locator('[data-view=charts]').click();
   fs.mkdirSync(output, { recursive: true });
   await page.locator('#toasts').evaluate(el => el.replaceChildren());
   await page.screenshot({ path: path.join(output, 'desktop.png'), fullPage: true });
